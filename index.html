@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<title>エッセ ピットボード</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 走行中に一瞬で読める。言葉は最小、数字は最大
+   IDEA: マーシャルの旗とピットボード。指示は旗の色面で出す
+   PICTURE: 画面上半分の指示パネルそのもの（赤=ブレーキ 白=シフト 緑=アクセル 黄=SC）
+   COLOUR and TYPE: 黒地固定、旗色の面、Barlow Condensed の太い数字
+   LAYOUT: 指示パネル → 残り周回/時間/燃料/ラップ → 操作ボタン。設定は全画面シート */
+:root{color-scheme:dark;--bg:#000;--ink:#f5f5f5;--dim:#9a9a9a;--line:#2a2a2a;--red:#e10600;--yel:#ffd500;--grn:#00a651;--cell:#121212}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);overflow:hidden}
+body{font:16px/1.45 system-ui,-apple-system,"Hiragino Sans",sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);-webkit-user-select:none;user-select:none}
+.num{font-family:"Barlow Condensed",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+#app{display:grid;grid-template-rows:minmax(0,1fr) auto auto auto;height:100%}
+#cue{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;background:var(--cell);padding:12px;overflow:hidden}
+#cue.brake{background:var(--red)}#cue.soon{background:#3d0300}#cue.shift{background:#fff;color:#000}#cue.go{background:var(--grn)}#cue.sc{background:var(--yel);color:#000}#cue.warn{background:#5a3b00}
+#cueMain{font-weight:800;font-size:clamp(64px,24vw,210px);line-height:.92;letter-spacing:-.01em;white-space:nowrap}
+#cueSub{font-weight:700;font-size:clamp(20px,6.4vw,44px);line-height:1.15;margin-top:8px}
+#mini{position:absolute;left:8px;top:8px;width:96px;height:72px;opacity:.85}
+#mode{position:absolute;right:10px;top:8px;font-size:13px;opacity:.8}
+#stats{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.35fr) minmax(0,.9fr) minmax(0,.9fr);border-top:1px solid var(--line)}
+.st{padding:8px 6px 6px;border-right:1px solid var(--line);text-align:center}.st:last-child{border-right:0}
+.st b{display:block;font-weight:800;font-size:clamp(24px,7.6vw,64px);line-height:1;white-space:nowrap;overflow:hidden}
+.st span{display:block;font-size:13px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st.alert b{color:var(--yel)}
+#status{font-size:13px;color:var(--dim);padding:2px 10px;border-top:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#ctrl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:8px}
+button{min-height:56px;font:700 18px system-ui,-apple-system,sans-serif;border-radius:10px;border:1px solid #3a3a3a;background:#1b1b1b;color:#fff;touch-action:manipulation}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
+button:active{transform:scale(.97)}
+#scBtn.on{background:var(--yel);color:#000;border-color:var(--yel)}
+#pitBtn.on{background:#fff;color:#000}
+button.arm{background:var(--red);border-color:var(--red)}
+@media (orientation:landscape) and (max-height:520px){
+ #app{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto auto}
+ #cue{grid-row:1/4}#stats{grid-template-columns:repeat(2,minmax(0,1fr));align-content:stretch}
+ .st{border-bottom:1px solid var(--line)}#ctrl{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #cueMain{font-size:clamp(60px,17vw,190px)}
+}
+/* 設定シート */
+#sheet{position:fixed;inset:0;background:#0b0b0b;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 40px);display:none;-webkit-user-select:text;user-select:text}
+#sheet.open{display:block}
+.wrap{max-width:720px;margin:0 auto}
+h1{font-size:26px;line-height:1.1;margin:4px 0 4px}
+h2{font-size:18px;margin:26px 0 8px;padding-top:14px;border-top:1px solid var(--line)}
+p,li{color:#cfcfcf;font-size:15px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.row button{flex:1 1 140px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+label.f{display:block;font-size:13px;color:var(--dim)}
+label.f input,label.f select{display:block;width:100%;margin-top:4px;font-size:16px;padding:10px;border-radius:8px;border:1px solid #3a3a3a;background:#161616;color:#fff}
+input[type=file]{font-size:15px;color:#ddd;max-width:100%}
+.ok{color:#5be08d}.ng{color:#ff7b6e}
+#cal{width:100%;height:300px;background:#111;border-radius:10px;margin-top:10px;display:block}
+.top{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.top button{min-height:48px;flex:none;padding:0 18px}
+code{background:#1b1b1b;padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+.small{font-size:13px;color:var(--dim)}
+.tr{padding:12px 0;border-bottom:1px solid var(--line)}.tr b{font-size:17px}.tr .row button{min-height:44px;font-size:15px;flex:1 1 70px;padding:0 6px}.tr .row{margin-top:6px}button:disabled{opacity:.35}
+@media (prefers-reduced-motion:reduce){button:active{transform:none}}
+</style>
+</head>
+<body>
+<div id="app">
+ <section id="cue" aria-live="polite">
+  <canvas id="mini" width="192" height="144"></canvas>
+  <div id="mode">デモ</div>
+  <div id="cueMain" class="num">準備</div>
+  <div id="cueSub">設定からデモかGPSを開始</div>
+ </section>
+ <section id="stats">
+  <div class="st" id="stLap"><b class="num" id="vLaps">--</b><span id="lLaps">残り周回</span></div>
+  <div class="st"><b class="num" id="vTime">--</b><span>残り時間</span></div>
+  <div class="st" id="stFuel"><b class="num" id="vFuel">--</b><span id="lFuel">燃料 L</span></div>
+  <div class="st"><b class="num" id="vLast">--</b><span id="lLast">前周</span></div>
+ </section>
+ <div id="status">GPS 未開始</div>
+ <section id="ctrl">
+  <button id="setBtn">設定</button>
+  <button id="scBtn">SC</button>
+  <button id="pitBtn">スタート</button>
+  <button id="fuelBtn">給油</button>
+ </section>
+</div>
+
+<div id="sheet" role="dialog" aria-label="設定">
+ <div class="wrap">
+  <div class="top"><h1>設定</h1><button id="closeBtn">閉じる</button></div>
+  <p id="sumLine" class="small"></p>
+
+  <h2>走らせる</h2>
+  <div class="row">
+   <button id="demoBtn">デモ走行</button>
+   <label class="f" style="flex:0 0 110px">デモ速度<select id="demoX"><option value="1">×1</option><option value="4" selected>×4</option><option value="10">×10</option></select></label>
+   <button id="gpsBtn">GPSで開始</button>
+  </div>
+  <p class="small">デモはGPSを使わずにシミュレーションの速度で周回します。GPSで動かすにはHTTPSのページとしてSafariで開く必要があります（claude.aiのプレビュー内では位置情報が使えません）。</p>
+  <p id="gpsMsg" class="small"></p>
+
+  <h2>タイミング調整</h2>
+  <p class="small">指示を出すタイミング（全体）: <b id="leadNow"></b></p>
+  <div class="row"><button id="leadUp">早く ＋0.25秒</button><button id="leadDn">遅く −0.25秒</button></div>
+  <p class="small" style="margin-top:14px">ブレーキ点ごとの位置。「実測」はGPSから推定した実際のブレーキ開始位置で、シミュのブレーキ点との差です（＋は奥、−は手前。1秒に1回のGPSなので±10m程度の誤差あり。数周の中央値）。</p>
+  <div id="tune"></div>
+  <div class="row" style="margin-top:10px"><button id="allMeas">全部 実測に合わせる</button><button id="allReset">全部 戻す</button></div>
+  <label class="f" style="margin-top:12px">ブレーキ点の名前（カンマ区切り、順番どおり）<input id="names" type="text" placeholder="1コーナー,2コーナー,…"></label>
+
+  <h2>1. シミュレーション結果（CSV）</h2>
+  <p>列名 <code>s,x,y,v</code>（m, m, m, m/s）が必要です。<code>gear</code> 列があればそのギアで指示を出し、なければ下のギア比から計算します。</p>
+  <input type="file" id="simFile" accept=".csv,text/csv,text/plain">
+  <p id="simMsg" class="small"></p>
+
+  <h2>2. 座標合わせ（RaceChronoのCSV）</h2>
+  <p>RaceChronoで書き出したCSV（緯度・経度の列があるもの）を読み込むと、コースの形に合わせてGPSとシミュレーションの座標をつなぎます。</p>
+  <input type="file" id="calFile" accept=".csv,text/csv,text/plain">
+  <p id="calMsg" class="small"></p>
+  <canvas id="cal" width="1400" height="600"></canvas>
+
+  <h2>3. コントロールライン</h2>
+  <div class="grid">
+   <label class="f">シミュレーション上の位置 s (m)<input type="number" id="lineS" step="1" inputmode="decimal"></label>
+  </div>
+  <div class="row" style="margin-top:10px"><button id="lineHere">今いる場所をラインにする</button></div>
+
+  <h2>4. レースと車両</h2>
+  <div class="grid" id="setGrid"></div>
+  <div class="grid" style="margin-top:10px">
+   <label class="f">音<select id="sound"><option value="voice">声</option><option value="beep">ビープ音</option><option value="off">なし</option></select></label>
+  </div>
+
+  <h2>レース記録</h2>
+  <p id="raceInfo" class="small"></p>
+  <div class="row"><button id="resetBtn">レースをリセット</button><button id="undoPit">ピット1回取り消し</button></div>
+  <p class="small">周回はコントロールラインのGPS通過で数えます。残り周回は「チェッカーまでに通過するラインの回数」です。SC明けは通常のペースに戻る前提で計算します。</p>
+ </div>
+</div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const LS={get(k,d){try{const v=localStorage.getItem('pb_'+k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem('pb_'+k,JSON.stringify(v))}catch(e){}}};
+const DEF={raceMin:120,fuelCap:34,fpl:0.30,scRatio:0.5,pitLoss:60,pits:1,lead:1.5,pace:100,lineS:0,fd:5.923,tireR:0.281,shiftRpm:7000,r1:3.416,r2:1.947,r3:1.250,r4:0.916,r5:0.750,sound:'voice'};
+const S=Object.assign({},DEF,LS.get('set',{}));
+const FIELDS=[['raceMin','レース時間','分',1],['fuelCap','タンク容量','L',0.5],['fpl','1周の燃料','L/周',0.01],['scRatio','SC中の燃料','倍',0.05],['pitLoss','ピットロス','秒',1],['pits','予定ピット回数','回',1],['lead','指示を出すタイミング','秒前',0.1],['pace','シミュのラップ補正','%',1],['fd','最終減速比（総合）','',0.001],['tireR','タイヤ半径','m',0.001],['shiftRpm','シフトアップ回転','rpm',100],['r1','1速','',0.001],['r2','2速','',0.001],['r3','3速','',0.001],['r4','4速','',0.001],['r5','5速','',0.001]];
+const save=()=>LS.set('set',S);
+const fmtT=s=>{if(!isFinite(s))return'--';const neg=s<0;s=Math.abs(Math.round(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),c=s%60;return(neg?'-':'')+(h?h+':'+String(m).padStart(2,'0'):m)+':'+String(c).padStart(2,'0')};
+const fmtM=s=>{if(!isFinite(s))return'--';const n=s<0;s=Math.abs(Math.round(s));return(n?'-':'')+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+const kmh=v=>Math.round(v*3.6);
+
+/* ---------- コース ---------- */
+let track=null,events=[],trackName='';
+function gearFor(v){const w=v/S.tireR,R=[S.r1,S.r2,S.r3,S.r4,S.r5];for(let g=0;g<5;g++){if(w*R[g]*S.fd*60/(2*Math.PI)<=S.shiftRpm)return g+1}return 5}
+function buildTrack(rows,hasGear){
+ const n=rows.length,t={s:new Float64Array(n),x:new Float64Array(n),y:new Float64Array(n),v:new Float64Array(n),g:new Int8Array(n),hasGear};
+ let acc=0;
+ for(let i=0;i<n;i++){const r=rows[i];if(i)acc+=Math.hypot(r.x-rows[i-1].x,r.y-rows[i-1].y);t.s[i]=r.s!=null&&isFinite(r.s)?r.s:acc;t.x[i]=r.x;t.y[i]=r.y;t.v[i]=Math.max(0.5,r.v);t.g[i]=hasGear?r.gear:0}
+ t.L=t.s[n-1]+Math.hypot(t.x[0]-t.x[n-1],t.y[0]-t.y[n-1]);
+ regear(t);
+ let lap=0;for(let i=0;i<n;i++){const ds=(i<n-1?t.s[i+1]:t.L)-t.s[i];lap+=ds/t.v[i]}t.lap=lap;
+ return t;
+}
+function regear(t){if(!t.hasGear)for(let i=0;i<t.s.length;i++)t.g[i]=gearFor(t.v[i])}
+function findEvents(t){
+ const n=t.s.length,ev=[],dec=k=>t.v[(k+1)%n]<t.v[k]-0.01,zones=[];
+ const Z=[];
+ for(let k=0;k<n;k++){const p=(k-1+n)%n;
+  if(dec(k)&&!dec(p)){let j=k,c=0;while(dec(j%n)&&c<n){j++;c++}j%=n;if(t.v[k]-t.v[j]>2)Z.push([k,j])}}
+ // 15m未満で再びブレーキになる区間は1つにまとめる（一瞬アクセル→すぐブレーキを出さない）
+ const M=[];for(const z of Z){const last=M[M.length-1];if(last&&ahd(t.s[last[1]],t.s[z[0]],t.L)<15)last[1]=z[1];else M.push(z.slice())}
+ for(const[k,j]of M){const len=Math.max(1,ahd(t.s[k],t.s[j],t.L));ev.push({s:t.s[k],s0:t.s[k],se:t.s[j],type:'brake',v0:t.v[k],v1:t.v[j],gear:t.g[j],aref:(t.v[k]**2-t.v[j]**2)/(2*len)});ev.push({s:t.s[j],type:'go',v1:t.v[j]});zones.push([t.s[k],t.s[j]])}
+ for(let k=0;k<n;k++){const p=(k-1+n)%n;if(t.g[k]!==t.g[p]){const up=t.g[k]>t.g[p],s=t.s[k];
+  if(!up&&zones.some(([a,b])=>ahd(a,s,t.L)<=ahd(a,b,t.L)))continue;ev.push({s,type:'shift',gear:t.g[k],up})}}
+ ev.sort((a,b)=>a.s-b.s);
+ // ブレーキ直前（2秒以内）のシフトアップは出さない
+ const out=ev.filter(e=>!(e.type==='shift'&&e.up&&ev.some(b=>b.type==='brake'&&ahd(e.s,b.s,t.L)<vAtT(t,e.s)*2)));
+ let bi=0;out.forEach(e=>{e.lastP=-1e9;if(e.type==='brake'){e.bi=bi++;e.meas=(MEAS[e.bi]||[]).slice()}});applyOff(out,t.L);return out;
+}
+const ahd=(a,b,L)=>((b-a)%L+L)%L;
+function vAtT(t,s){let lo=0,hi=t.s.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(t.s[m]<=s)lo=m;else hi=m-1}return t.v[lo]}
+const ahead=(a,b)=>ahd(a,b,track.L);
+function locate(s){const t=track,n=t.s.length;s=((s%t.L)+t.L)%t.L;let lo=0,hi=n-1;while(lo<hi){const m=(lo+hi+1)>>1;if(t.s[m]<=s)lo=m;else hi=m-1}const j=(lo+1)%n,s1=lo===n-1?t.L:t.s[j],u=(s-t.s[lo])/((s1-t.s[lo])||1);return[lo,j,u]}
+const vAt=s=>{const[i,j,u]=locate(s);return track.v[i]+(track.v[j]-track.v[i])*u};
+const posAt=s=>{const[i,j,u]=locate(s);return{x:track.x[i]+(track.x[j]-track.x[i])*u,y:track.y[i]+(track.y[j]-track.y[i])*u}};
+
+function demoRows(){
+ const N=3000,P=[];for(let k=0;k<N;k++){const a=k/N*2*Math.PI;P.push([230*Math.cos(a)+55*Math.cos(3*a)+20*Math.sin(2*a),120*Math.sin(a)+45*Math.sin(2*a)-25*Math.cos(3*a)])}
+ let len=0;const cum=[0];for(let k=1;k<=N;k++){const a=P[k-1],b=P[k%N];len+=Math.hypot(b[0]-a[0],b[1]-a[1]);cum.push(len)}
+ const sc=1482/len,ds=2,M=Math.floor(1482/ds),R=[];let j=0;
+ for(let i=0;i<M;i++){const s=i*ds/sc;while(cum[j+1]<s)j++;const u=(s-cum[j])/(cum[j+1]-cum[j]),a=P[j],b=P[(j+1)%N];R.push({s:i*ds,x:(a[0]+(b[0]-a[0])*u)*sc,y:(a[1]+(b[1]-a[1])*u)*sc})}
+ const vm=R.map((r,i)=>{const a=R[(i-6+M)%M],b=R[(i+6)%M],ab=Math.hypot(r.x-a.x,r.y-a.y),bc=Math.hypot(b.x-r.x,b.y-r.y),ca=Math.hypot(a.x-b.x,a.y-b.y),cr=Math.abs((r.x-a.x)*(b.y-a.y)-(r.y-a.y)*(b.x-a.x)),k=2*cr/(ab*bc*ca||1);return Math.min(30,Math.sqrt(7/Math.max(k,1e-5)))});
+ const v=vm.slice();for(let p=0;p<2;p++)for(let i=0;i<M;i++){const q=(i+1)%M,acc=Math.max(0.4,2.6-0.07*v[i]);v[q]=Math.min(vm[q],Math.sqrt(v[i]**2+2*acc*ds))}
+ for(let p=0;p<2;p++)for(let i=M-1;i>=0;i--){const q=(i+1)%M;v[i]=Math.min(v[i],Math.sqrt(v[q]**2+2*7*ds))}
+ R.forEach((r,i)=>r.v=v[i]);return R;
+}
+let OFF=[],MEAS=[],NAMES=[];
+function applyOff(evs,L){for(const e of evs)if(e.type==='brake')e.s=((e.s0+(OFF[e.bi]||0))%L+L)%L}
+const brakes=()=>events.filter(e=>e.type==='brake');
+function setTrack(rows,hasGear,name){trackName=name;OFF=LS.get('off_'+name,[]);MEAS=LS.get('meas_'+name,[]);NAMES=LS.get('names_'+name,[]);track=buildTrack(rows,hasGear);events=findEvents(track);idx=-1;drawMiniBase();drawCal();summary()}
+
+/* ---------- CSV ---------- */
+const splitL=l=>l.split(/[,\t;]/).map(c=>c.trim().replace(/^["']|["']$/g,''));
+function parseSim(text){
+ const L=text.split(/\r?\n/).filter(l=>l.trim());const h=splitL(L[0]).map(c=>c.toLowerCase());
+ const col=(...a)=>h.findIndex(c=>a.includes(c));
+ const ix=col('x'),iy=col('y'),iv=col('v','v_ms','speed'),ik=col('v_kmh','kmh'),is=col('s','dist','distance'),ig=col('gear');
+ if(ix<0||iy<0||(iv<0&&ik<0))throw new Error('x, y, v の列が見つかりません（1行目: '+L[0].slice(0,60)+'）');
+ const rows=[];for(let i=1;i<L.length;i++){const c=splitL(L[i]).map(Number),x=c[ix],y=c[iy],v=iv>=0?c[iv]:c[ik]/3.6;if(!isFinite(x)||!isFinite(y)||!isFinite(v))continue;rows.push({x,y,v,s:is>=0?c[is]:null,gear:ig>=0?Math.round(c[ig]):0})}
+ if(rows.length<20)throw new Error('データ行が少なすぎます');
+ return{rows,hasGear:ig>=0&&rows.every(r=>r.gear>=1&&r.gear<=6)};
+}
+function parseGPS(text){
+ const L=text.split(/\r?\n/);let hi=-1,la=-1,lo=-1;
+ for(let i=0;i<Math.min(L.length,60);i++){const c=splitL(L[i]).map(x=>x.toLowerCase());const a=c.findIndex(x=>x==='latitude'||x==='lat'||x.startsWith('latitude')),b=c.findIndex(x=>x==='longitude'||x==='lon'||x==='lng'||x.startsWith('longitude'));if(a>=0&&b>=0){hi=i;la=a;lo=b;break}}
+ if(hi<0)throw new Error('緯度・経度の列が見つかりません');
+ const P=[];for(let i=hi+1;i<L.length;i++){const c=splitL(L[i]),a=Number(c[la]),b=Number(c[lo]);if(isFinite(a)&&isFinite(b)&&a!==0&&b!==0&&Math.abs(a)<=90)P.push({lat:a,lon:b})}
+ if(P.length<50)throw new Error('位置データが少なすぎます（'+P.length+'点）');return P;
+}
+
+/* ---------- 座標合わせ（相似変換 + ICP） ---------- */
+let xf=LS.get('xf',null),calPts=null;
+const enu=(lat,lon,lat0,lon0)=>({x:(lon-lon0)*Math.cos(lat0*Math.PI/180)*111320,y:(lat-lat0)*110540});
+function apply(T,p){const px=T.mir?-p.x:p.x;return{x:T.a*px-T.b*p.y+T.tx,y:T.a*p.y+T.b*px+T.ty}}
+function fitXf(gps){
+ const lat0=gps.reduce((s,g)=>s+g.lat,0)/gps.length,lon0=gps.reduce((s,g)=>s+g.lon,0)/gps.length;
+ const all=gps.map(g=>enu(g.lat,g.lon,lat0,lon0)),sub=(A,m)=>{const k=Math.max(1,Math.floor(A.length/m));return A.filter((_,i)=>i%k===0)};
+ const P=sub(all,320),Pc=sub(all,120),n=track.s.length,kq=Math.max(1,Math.floor(n/600)),Q=[];for(let i=0;i<n;i+=kq)Q.push([track.x[i],track.y[i]]);
+ const mean=A=>A.reduce((m,p)=>[m[0]+p[0]/A.length,m[1]+p[1]/A.length],[0,0]);
+ const qc=mean(Q),qv=Q.reduce((s,q)=>s+(q[0]-qc[0])**2+(q[1]-qc[1])**2,0)/Q.length;
+ function run(Ps,T,it){let rms=1e9;
+  for(let k=0;k<it;k++){const pr=[];
+   for(const p of Ps){const tp=apply(T,p);let bd=1e18,bq=null;for(const q of Q){const d=(q[0]-tp.x)**2+(q[1]-tp.y)**2;if(d<bd){bd=d;bq=q}}pr.push([T.mir?-p.x:p.x,p.y,bq[0],bq[1],bd])}
+   const ds=pr.map(r=>r[4]).sort((a,b)=>a-b),cut=ds[Math.floor(ds.length*0.5)]*9+1,use=pr.filter(r=>r[4]<=cut);
+   rms=Math.sqrt(use.reduce((s,r)=>s+r[4],0)/use.length);
+   let px=0,py=0,qx=0,qy=0;for(const r of use){px+=r[0];py+=r[1];qx+=r[2];qy+=r[3]}const m=use.length;px/=m;py/=m;qx/=m;qy/=m;
+   let nr=0,ni=0,den=0;for(const r of use){const ax=r[0]-px,ay=r[1]-py,bx=r[2]-qx,by=r[3]-qy;nr+=bx*ax+by*ay;ni+=by*ax-bx*ay;den+=ax*ax+ay*ay}
+   T.a=nr/den;T.b=ni/den;T.tx=qx-(T.a*px-T.b*py);T.ty=qy-(T.a*py+T.b*px)}
+  return rms}
+ const pc=mean(Pc.map(p=>[p.x,p.y])),pv=Pc.reduce((s,p)=>s+(p.x-pc[0])**2+(p.y-pc[1])**2,0)/Pc.length,sc0=Math.sqrt(qv/pv);
+ const cand=[];
+ for(const mir of[false,true])for(let r=0;r<360;r+=15){const th=r*Math.PI/180,a=sc0*Math.cos(th),b=sc0*Math.sin(th),mx=mir?-pc[0]:pc[0];const T={mir,a,b,tx:qc[0]-(a*mx-b*pc[1]),ty:qc[1]-(a*pc[1]+b*mx)};cand.push({T,rms:run(Pc,T,8)})}
+ cand.sort((a,b)=>a.rms-b.rms);let best=null;
+ for(const c of cand.slice(0,3)){const r=run(P,c.T,30);if(!best||r<best.rms)best={T:c.T,rms:r}}
+ return Object.assign({lat0,lon0,rms:best.rms,scale:Math.hypot(best.T.a,best.T.b)},best.T);
+}
+
+/* ---------- 走行状態 ---------- */
+const R={tracking:false,demo:false,started:false,t0:0,sc:false,sFix:null,vFix:0,tFix:null,sEst:null,vEst:0,progress:0,laps:[],lapStart:null,lapSC:false,lapPit:false,pitsDone:0,fuelStart:S.fuelCap,fuelUsed:0,acc:null,hz:0,slowSince:null,off:false};
+const saved=LS.get('race',null);
+if(saved&&saved.started&&!saved.demo&&Date.now()/1000-saved.t0<(S.raceMin+30)*60)Object.assign(R,saved,{tracking:false,sFix:null,tFix:null,lapStart:null});
+const persist=()=>{if(!R.demo)LS.set('race',{started:R.started,t0:R.t0,sc:R.sc,laps:R.laps,pitsDone:R.pitsDone,fuelStart:R.fuelStart,fuelUsed:R.fuelUsed,demo:false})};
+let demo=null;
+const now=()=>R.demo&&demo?demo.t:Date.now()/1000;
+let idx=-1;
+function project(x,y){
+ const t=track,n=t.s.length;let best=1e18,bi=0,bu=0;
+ const scan=(f,c)=>{for(let k=0;k<c;k++){const i=((f+k)%n+n)%n,j=(i+1)%n,ax=t.x[i],ay=t.y[i],dx=t.x[j]-ax,dy=t.y[j]-ay,l2=dx*dx+dy*dy||1e-9;let u=((x-ax)*dx+(y-ay)*dy)/l2;u=u<0?0:u>1?1:u;const ex=ax+u*dx-x,ey=ay+u*dy-y,d=ex*ex+ey*ey;if(d<best){best=d;bi=i;bu=u}}};
+ if(idx<0)scan(0,n);else{scan(idx-40,160);if(best>900){best=1e18;scan(0,n)}}
+ idx=bi;const s1=bi===n-1?t.L:t.s[bi+1];return{s:t.s[bi]+bu*(s1-t.s[bi]),d:Math.sqrt(best)};
+}
+function onFixXY(x,y,spd,t,acc){
+ if(!track)return;const pr=project(x,y);R.acc=acc;R.off=pr.d>40;if(R.off)return;
+ if(R.tFix!=null){const dt=t-R.tFix;R.hz=dt>0?1/dt:0;let d=pr.s-R.sFix;const L=track.L;if(d>L/2)d-=L;if(d<-L/2)d+=L;
+  if(spd==null||!isFinite(spd)||spd<0)spd=dt>0?Math.max(0,d)/dt:0;
+  if(d>0&&d<L/3){const toLine=ahead(R.sFix,S.lineS);if(toLine>0&&toLine<=d)crossed(R.tFix+dt*toLine/d);
+   R.progress+=d;if(R.started)R.fuelUsed+=S.fpl*d/L*(R.sc?S.scRatio:1)}
+ }
+ const prevS=R.sFix,moved=R.tFix!=null?(()=>{let d=pr.s-R.sFix;const L=track.L;if(d>L/2)d-=L;if(d<-L/2)d+=L;return d})():0;
+ if(spd==null||!isFinite(spd))spd=0;R.sFix=pr.s;R.vFix=spd;R.tFix=t;
+ hist.push({p:R.progress,s:pr.s,v:spd,t});if(hist.length>40)hist.shift();
+ if(moved>0&&moved<track.L/3&&!R.sc)measure(prevS,moved);
+ const vt=vAt(pr.s);if(R.started&&!R.sc&&spd<vt*0.6&&spd>1){R.slowSince=R.slowSince??t}else R.slowSince=null;
+}
+const hist=[];
+function median(a){const b=a.slice().sort((x,y)=>x-y);return b.length?b[Math.floor(b.length/2)]:null}
+// ブレーキ区間を抜けた直後に、直前のGPS点から実際のブレーキ開始位置を推定する（シミュの点からの差 m、＋は遅い）
+function measure(prevS,d){
+ const cur=hist[hist.length-1];
+ for(const e of brakes()){const toEnd=ahead(prevS,e.se);if(!(toEnd>0&&toEnd<=d))continue;
+  // 手前のブレーキ区間の減速を拾わないよう、前の区間の終わりより先だけを見る
+  const bs=brakes(),pv=bs[(bs.indexOf(e)-1+bs.length)%bs.length],lo=-Math.max(0,Math.min(80,(pv===e?80:ahead(pv.se,e.s0))-5));
+  const D=ahead(e.s0,cur.s),W=hist.filter(h=>cur.p-h.p<=D-lo+5).map(h=>({rel:D-(cur.p-h.p),v:h.v,t:h.t}));
+  let res=null;for(let i=0;i<W.length-1;i++){const a=W[i],b=W[i+1],dt=b.t-a.t;if(dt<=0||dt>2.5||a.rel<lo)continue;
+   if((a.v-b.v)/dt>1.5){const need=(a.v-b.v)/Math.max(1,e.aref);res=a.rel+a.v*Math.max(0,dt-need);break}}
+  if(res!=null&&Math.abs(res)<=80){e.meas.push(Math.round(res));if(e.meas.length>5)e.meas.shift();MEAS[e.bi]=e.meas;LS.set('meas_'+trackName,MEAS);if($('sheet').classList.contains('open'))renderTune()}}
+}
+function crossed(tc){
+ if(!R.started)return;
+ if(R.lapStart!=null){R.laps.push({t:tc-R.lapStart,sc:R.lapSC,pit:R.lapPit});persist()}
+ R.lapStart=tc;R.lapSC=R.sc;R.lapPit=false;
+}
+function predGreen(){const g=R.laps.filter(l=>!l.sc&&!l.pit).slice(-3).map(l=>l.t).sort((a,b)=>a-b);return g.length?g[Math.floor(g.length/2)]:track.lap*S.pace/100}
+function predSC(){const g=R.laps.filter(l=>l.sc&&!l.pit).slice(-2).map(l=>l.t);return g.length?g.reduce((a,b)=>a+b)/g.length:predGreen()*1.6}
+function remain(){
+ const t=now(),remT=R.started?S.raceMin*60-(t-R.t0):S.raceMin*60,L=track.L,green=predGreen();
+ const pitsLeft=Math.max(0,S.pits-R.pitsDone),s=R.sEst??S.lineS,toLine=ahead(s,S.lineS)||L;
+ const tLine=toLine/L*(R.sc?predSC():green),avail=remT-pitsLeft*S.pitLoss;
+ let timeLaps=remT<=0?1:avail<=tLine?1:1+Math.ceil((avail-tLine)/green);
+ const fuelLeft=R.fuelStart-R.fuelUsed,fLine=S.fpl*toLine/L*(R.sc?S.scRatio:1);
+ const fuelLaps=fuelLeft<fLine?0:1+Math.floor((fuelLeft-fLine)/S.fpl);
+ return{remT,timeLaps,fuelLaps,fuelLeft,green,laps:Math.min(timeLaps,fuelLaps),byFuel:fuelLaps<timeLaps,save:fuelLaps<timeLaps?Math.max(0,1-(fuelLeft-fLine)/Math.max(0.01,(timeLaps-1)*S.fpl)):0};
+}
+
+/* ---------- 音 ---------- */
+let ac=null;
+function unlock(){try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}try{const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u)}catch(e){}}
+function beep(f,d,n=1){if(!ac)return;try{for(let k=0;k<n;k++){const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+k*(d+0.06);o.frequency.value=f;o.type='square';g.gain.setValueAtTime(0.25,t);g.gain.setValueAtTime(0,t+d);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+d+0.02)}}catch(e){}}
+function say(txt,f,n){if(S.sound==='off')return;if(S.sound==='beep'){beep(f,0.12,n);return}try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(txt);u.lang='ja-JP';u.rate=1.35;speechSynthesis.speak(u)}catch(e){beep(f,0.12,n)}}
+let wake=null;async function keepAwake(){try{wake=await navigator.wakeLock?.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&R.tracking)keepAwake()});
+
+/* ---------- 表示 ---------- */
+let hold=null;const rt=()=>performance.now()/1000;
+function setCue(cls,main,sub){const c=$('cue');c.className=cls;$('cueMain').textContent=main;$('cueSub').textContent=sub}
+function cueTick(){
+ if(!track)return setCue('','--','コース未設定');
+ if(!R.tracking)return setCue('','準備',R.started?'レース中: 設定からGPSを再開':'設定からデモかGPSを開始');
+ if(R.off)return setCue('warn','コース外','GPSがコースから40m以上離れています');
+ const rm=remain();
+ if(R.sc)return setCue('sc','SC',`残り ${fmtT(rm.remT)} ・ ${rm.laps}周`);
+ const s=R.sEst,v=Math.max(R.vEst,3);let nx=null,nd=1e9,due=null,dd=1e9;
+ for(const e of events){const d=ahead(s,e.s);if(d>0.01&&d<nd){nd=d;nx=e}
+  if(d>0.01&&d/v<=S.lead&&R.progress+d-e.lastP>track.L*0.5&&(!due||(e.type==='brake'&&due.type!=='brake')||(d<dd&&!(due.type==='brake'&&e.type!=='brake')))){due=e;dd=d}}
+ if(!due&&hold&&rt()<hold.until)return setCue(hold.cls,hold.main,hold.sub);
+ if(due){nx=due;nd=dd;
+  for(const e of events){const d=ahead(s,e.s);if(d>0.01&&d<=dd)e.lastP=R.progress+d}
+  {
+   if(nx.type==='brake'){hold={cls:'brake',main:'ブレーキ',sub:(NAMES[nx.bi]?NAMES[nx.bi]+' ・ ':'')+(nx.v0-nx.v1<4?'軽く ・ ':'')+(nx.gear?`→ ${nx.gear}速 ・ `:'')+`${kmh(nx.v1)} km/h まで`};say('ブレーキ',880,2)}
+   else if(nx.type==='shift'){hold={cls:'shift',main:nx.gear+'速',sub:nx.up?'シフトアップ':'シフトダウン'};say(nx.gear+'速',nx.up?1320:660,1)}
+   else{hold={cls:'go',main:'アクセル',sub:'全開'};say('アクセル',1100,1)}
+   hold.until=rt()+Math.max(1,S.lead);return setCue(hold.cls,hold.main,hold.sub)}
+ }
+ if(nx&&nx.type==='brake'&&nd/v<4)return setCue('soon',String(Math.round(nd)),'m でブレーキ');
+ const vt=vAt(s),dv=kmh(R.vEst)-kmh(vt);
+ if(R.slowSince!=null&&now()-R.slowSince>8)return setCue('warn',String(kmh(R.vEst)),'遅い区間が続いています。SCならSCボタン');
+ setCue('',String(kmh(R.vEst)),`目標 ${kmh(vt)} (${dv>=0?'+':''}${dv})`+(nx?` ・ 次 ${nx.type==='brake'?'ブレーキ':nx.type==='shift'?nx.gear+'速':'アクセル'} ${Math.round(nd)}m`:''));
+}
+function statTick(){
+ if(!track)return;const rm=remain();
+ $('vLaps').textContent=rm.remT<=0&&R.started?'F':String(rm.laps);
+ $('lLaps').textContent=rm.remT<=0&&R.started?'ファイナル':rm.byFuel?'残り周回(燃料)':'残り周回';
+ $('stLap').classList.toggle('alert',rm.byFuel);
+ $('vTime').textContent=fmtM(rm.remT);
+ $('vFuel').textContent=rm.fuelLeft.toFixed(1);
+ $('lFuel').textContent=rm.byFuel?`セーブ ${Math.round(rm.save*100)}%`:`OK +${Math.max(0,rm.fuelLaps-rm.timeLaps)}周`;
+ $('stFuel').classList.toggle('alert',rm.byFuel);
+ const last=R.laps[R.laps.length-1];$('vLast').textContent=last?fmtT(last.t):fmtT(rm.green);
+ $('lLast').textContent=last?`前周 ${last.sc?'SC':last.pit?'PIT':((last.t-rm.green>=0?'+':'')+(last.t-rm.green).toFixed(1))}`:'予測ラップ';
+ const done=R.laps.length;
+ $('status').textContent=(R.tracking?(R.demo?'デモ走行':'GPS')+` ${R.hz?R.hz.toFixed(1):'-'}Hz`+(R.acc!=null?` ±${Math.round(R.acc)}m`:''):'停止中')+` ・ ${done}周完了 ・ ピット ${R.pitsDone}/${S.pits} ・ 予測 ${fmtT(rm.green)}`;
+ $('mode').textContent=R.demo?'デモ':R.tracking?'GPS':'';
+ $('pitBtn').textContent=R.started?'ピット':'スタート';$('pitBtn').classList.toggle('on',R.lapPit);
+ $('scBtn').classList.toggle('on',R.sc);
+}
+/* ミニマップ */
+let miniBase=null,mm=null;
+function fitBox(W,H,pad){const t=track;let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;for(let i=0;i<t.s.length;i++){x0=Math.min(x0,t.x[i]);x1=Math.max(x1,t.x[i]);y0=Math.min(y0,t.y[i]);y1=Math.max(y1,t.y[i])}const k=Math.min((W-2*pad)/(x1-x0||1),(H-2*pad)/(y1-y0||1)),ox=(W-(x1-x0)*k)/2,oy=(H-(y1-y0)*k)/2;return(x,y)=>[ox+(x-x0)*k,H-(oy+(y-y0)*k)]}
+function drawTrack(g,f,w,col){const t=track;g.beginPath();for(let i=0;i<t.s.length;i++){const[a,b]=f(t.x[i],t.y[i]);i?g.lineTo(a,b):g.moveTo(a,b)}g.closePath();g.strokeStyle=col;g.lineWidth=w;g.stroke()}
+function drawMiniBase(){const c=$('mini');mm=fitBox(c.width,c.height,8);miniBase=document.createElement('canvas');miniBase.width=c.width;miniBase.height=c.height;const g=miniBase.getContext('2d');drawTrack(g,mm,9,'rgba(0,0,0,.45)');drawTrack(g,mm,5,'rgba(255,255,255,.6)');for(const e of events)if(e.type==='brake'){const p=posAt(e.s),[a,b]=mm(p.x,p.y);g.fillStyle='#ff3b30';g.fillRect(a-3,b-3,6,6)}}
+function drawMini(){const c=$('mini'),g=c.getContext('2d');g.clearRect(0,0,c.width,c.height);if(!miniBase)return;g.drawImage(miniBase,0,0);if(R.sEst!=null){const p=posAt(R.sEst),[a,b]=mm(p.x,p.y);g.beginPath();g.arc(a,b,8,0,7);g.fillStyle='#ffd500';g.fill()}}
+function drawCal(){const c=$('cal');if(!track)return;const r=c.getBoundingClientRect();c.width=Math.max(300,r.width*2);c.height=600;const g=c.getContext('2d'),f=fitBox(c.width,c.height,30);g.clearRect(0,0,c.width,c.height);drawTrack(g,f,10,'#5a5a5a');
+ if(xf&&calPts){g.fillStyle='rgba(80,200,255,.7)';const k=Math.max(1,Math.floor(calPts.length/1500));for(let i=0;i<calPts.length;i+=k){const p=apply(xf,enu(calPts[i].lat,calPts[i].lon,xf.lat0,xf.lon0)),[a,b]=f(p.x,p.y);g.fillRect(a-2,b-2,4,4)}}
+ const L=posAt(S.lineS),[a,b]=f(L.x,L.y);g.fillStyle='#fff';g.beginPath();g.arc(a,b,12,0,7);g.fill();
+ for(const e of events){const p=posAt(e.s),[x,y]=f(p.x,p.y);g.fillStyle=e.type==='brake'?'#ff3b30':e.type==='go'?'#00c060':'#ddd';g.beginPath();g.arc(x,y,e.type==='shift'?5:8,0,7);g.fill()}}
+
+/* ---------- ループ ---------- */
+let lastReal=rt(),lastStat=0;
+function loop(){
+ const r=rt(),dr=Math.min(0.25,r-lastReal);lastReal=r;
+ if(R.demo&&demo&&track){let dt=dr*demo.x;while(dt>0){const h=Math.min(0.05,dt);dt-=h;const vt=vAt(demo.s);let v=vt*(0.95+0.03*Math.sin(demo.t/7));if(R.sc)v=Math.min(v,13);demo.s=(demo.s+v*h)%track.L;demo.t+=h;demo.acc+=h;
+  if(demo.acc>=1){demo.acc-=1;const p=posAt(demo.s);onFixXY(p.x+(Math.random()-.5)*3,p.y+(Math.random()-.5)*3,v,demo.t,3)}}}
+ if(R.tracking&&R.tFix!=null&&track){const e=Math.min(2,Math.max(0,now()-R.tFix));R.sEst=((R.sFix+R.vFix*e)%track.L+track.L)%track.L;R.vEst=R.vFix}
+ cueTick();drawMini();if(r-lastStat>0.3){lastStat=r;statTick()}
+ requestAnimationFrame(loop);
+}
+
+/* ---------- 開始・操作 ---------- */
+let watchId=null;
+function stopAll(){if(watchId!=null){navigator.geolocation.clearWatch(watchId);watchId=null}R.tracking=false;R.demo=false;demo=null;R.sFix=null;R.tFix=null;R.sEst=null;hold=null;idx=-1}
+$('demoBtn').onclick=()=>{unlock();stopAll();resetRace(true);R.demo=true;R.tracking=true;demo={s:(S.lineS-30+track.L)%track.L,t:0,acc:0,x:Number($('demoX').value)};keepAwake();$('sheet').classList.remove('open')};
+$('gpsBtn').onclick=()=>{unlock();if(!xf&&trackName.startsWith('デモ')){}if(!xf){$('gpsMsg').textContent='先に座標合わせ（2）をしてください。';return}
+ if(!navigator.geolocation){$('gpsMsg').textContent='この環境では位置情報が使えません。';return}
+ if(R.demo)resetRace(false);stopAll();R.tracking=true;keepAwake();$('gpsMsg').textContent='位置情報を要求しています…';
+ watchId=navigator.geolocation.watchPosition(p=>{$('gpsMsg').textContent='GPS受信中';const q=apply(xf,enu(p.coords.latitude,p.coords.longitude,xf.lat0,xf.lon0));onFixXY(q.x,q.y,p.coords.speed,p.timestamp/1000,p.coords.accuracy)},
+  e=>{$('gpsMsg').textContent='GPSが使えません: '+(e.code===1?'許可されていないか、このページでは位置情報がブロックされています。HTTPSのページとしてSafariで直接開いてください。':e.message);R.tracking=false},
+  {enableHighAccuracy:true,maximumAge:0,timeout:20000});
+ $('sheet').classList.remove('open')};
+function resetRace(isDemo){Object.assign(R,{started:false,t0:0,sc:false,progress:0,laps:[],lapStart:null,lapSC:false,lapPit:false,pitsDone:0,fuelStart:S.fuelCap,fuelUsed:0,slowSince:null});events.forEach(e=>e.lastP=-1e9);if(!isDemo)LS.set('race',null)}
+$('pitBtn').onclick=()=>{unlock();if(!R.started){R.started=true;R.t0=now();R.lapStart=null;persist();say('スタート',990,1);return}
+ R.lapPit=!R.lapPit;R.pitsDone+=R.lapPit?1:-1;persist()};
+$('scBtn').onclick=()=>{unlock();R.sc=!R.sc;if(R.sc)R.lapSC=true;R.slowSince=null;hold=null;say(R.sc?'セーフティーカー':'SC明け',R.sc?500:1100,R.sc?3:2);persist()};
+let fuelArm=null;$('fuelBtn').onclick=()=>{const b=$('fuelBtn');if(fuelArm){clearTimeout(fuelArm);fuelArm=null;b.classList.remove('arm');b.textContent='給油';R.fuelStart=R.fuelUsed+S.fuelCap;persist();say('満タン',990,1);return}
+ b.classList.add('arm');b.textContent='満タン?';fuelArm=setTimeout(()=>{fuelArm=null;b.classList.remove('arm');b.textContent='給油'},3000)};
+$('setBtn').onclick=()=>{$('sheet').classList.add('open');summary();setTimeout(drawCal,30)};
+$('closeBtn').onclick=()=>$('sheet').classList.remove('open');
+$('resetBtn').onclick=()=>{resetRace(R.demo);summary()};
+$('undoPit').onclick=()=>{R.pitsDone=Math.max(0,R.pitsDone-1);persist();summary()};
+$('lineS').value=S.lineS;
+$('lineS').onchange=e=>{const v=Number(e.target.value);if(isFinite(v)&&track){S.lineS=((v%track.L)+track.L)%track.L;save();drawCal()}};
+$('lineHere').onclick=()=>{if(R.sEst==null){$('gpsMsg').textContent='走行中（GPSかデモ）に押してください。';return}S.lineS=Math.round(R.sEst);$('lineS').value=S.lineS;save();drawCal()};
+$('sound').value=S.sound;$('sound').onchange=e=>{S.sound=e.target.value;save();unlock();say('テスト',880,1)};
+$('setGrid').innerHTML=FIELDS.map(([k,l,u,st])=>`<label class="f">${l}${u?'（'+u+'）':''}<input type="number" id="f_${k}" step="${st}" inputmode="decimal"></label>`).join('');
+for(const[k]of FIELDS){const el=$('f_'+k);el.value=S[k];el.onchange=()=>{const v=Number(el.value);if(!isFinite(v))return;S[k]=v;save();if(['fd','tireR','shiftRpm','r1','r2','r3','r4','r5'].includes(k)&&track&&!track.hasGear){regear(track);events=findEvents(track);drawMiniBase();drawCal()}summary()}}
+
+$('simFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const{rows,hasGear}=parseSim(await f.text());setTrack(rows,hasGear,f.name);LS.set('sim',{rows,hasGear,name:f.name});xf=null;LS.set('xf',null);
+ $('simMsg').innerHTML=`<span class="ok">読み込み完了</span>`;}catch(err){$('simMsg').innerHTML='<span class="ng"></span>';$('simMsg').firstChild.textContent=err.message}summary()};
+$('calFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;$('calMsg').textContent='計算中…';await new Promise(r=>setTimeout(r,30));
+ try{calPts=parseGPS(await f.text());xf=fitXf(calPts);LS.set('xf',xf);const good=xf.rms<6;$('calMsg').innerHTML=`<span class="${good?'ok':'ng'}"></span>`;$('calMsg').firstChild.textContent=`${good?'合いました':'ずれが大きいです'}: 平均ずれ ${xf.rms.toFixed(1)} m ・ スケール ${xf.scale.toFixed(3)}${xf.mir?' ・ 左右反転あり':''}（${calPts.length}点）`;drawCal()}
+ catch(err){$('calMsg').innerHTML='<span class="ng"></span>';$('calMsg').firstChild.textContent=err.message}summary()};
+function saveOff(){LS.set('off_'+trackName,OFF);applyOff(events,track.L);events.forEach(e=>e.lastP=-1e9);drawMiniBase();drawCal();renderTune()}
+function renderTune(){if(!track)return;$('leadNow').textContent=S.lead.toFixed(2)+'秒前';$('f_lead')&&($('f_lead').value=S.lead);
+ const sg=x=>(x>0?'+':'')+x;
+ $('tune').innerHTML=brakes().map(e=>{const m=median(e.meas),o=OFF[e.bi]||0;return`<div class="tr"><div><b>${esc(NAMES[e.bi]||'ブレーキ'+(e.bi+1))}</b> <span class="small">s=${Math.round(e.s0)}m ・ ${kmh(e.v0)}→${kmh(e.v1)} km/h</span></div>
+ <div class="small">調整 <b>${sg(o)} m</b> ・ 実測 ${m==null?'まだなし':`<b>${sg(m)} m</b>（${e.meas.length}回）`}</div>
+ <div class="row"><button data-a="-5" data-i="${e.bi}">5m手前</button><button data-a="5" data-i="${e.bi}">5m奥</button><button data-a="m" data-i="${e.bi}" ${m==null?'disabled':''}>実測に合わせる</button><button data-a="0" data-i="${e.bi}">戻す</button></div></div>`}).join('');
+ $('names').value=NAMES.join(',')}
+const esc=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+$('tune').onclick=ev=>{const b=ev.target.closest('button');if(!b)return;const i=Number(b.dataset.i),a=b.dataset.a,e=brakes().find(x=>x.bi===i);if(!e)return;
+ if(a==='m'){const m=median(e.meas);if(m!=null)OFF[i]=m}else if(a==='0')OFF[i]=0;else OFF[i]=(OFF[i]||0)+Number(a);saveOff()};
+$('allMeas').onclick=()=>{for(const e of brakes()){const m=median(e.meas);if(m!=null)OFF[e.bi]=m}saveOff()};
+$('allReset').onclick=()=>{OFF=[];saveOff()};
+$('leadUp').onclick=()=>{S.lead=Math.min(4,Math.round((S.lead+0.25)*100)/100);save();renderTune()};
+$('leadDn').onclick=()=>{S.lead=Math.max(0.25,Math.round((S.lead-0.25)*100)/100);save();renderTune()};
+$('names').onchange=e=>{NAMES=e.target.value.split(/[,、，]/).map(x=>x.trim());LS.set('names_'+trackName,NAMES);renderTune()};
+function summary(){renderTune();if(!track)return;const n=events.reduce((a,e)=>(a[e.type]=(a[e.type]||0)+1,a),{});
+ $('sumLine').textContent=`コース: ${trackName} ・ 周長 ${track.L.toFixed(0)} m ・ シミュのラップ ${fmtT(track.lap)} ・ ブレーキ点 ${n.brake||0} ・ シフト ${n.shift||0}${track.hasGear?'':'（ギア比から計算）'} ・ 座標合わせ ${xf?'済 ±'+xf.rms.toFixed(1)+'m':'未'}`;
+ $('raceInfo').textContent=R.started?`スタートから ${fmtT(now()-R.t0)} ・ ${R.laps.length}周 ・ ピット ${R.pitsDone}回 ・ 燃料使用 ${R.fuelUsed.toFixed(1)} L`:'まだスタートしていません（メイン画面の「スタート」でレース時計が動きます）';}
+
+const sim=LS.get('sim',null);
+if(sim&&sim.rows)setTrack(sim.rows,sim.hasGear,sim.name);else setTrack(demoRows(),false,'デモコース（約1.5km）');
+if(saved&&R.started)$('gpsMsg').textContent='前回のレースを復元しました。GPSで再開できます。';
+window.addEventListener('resize',()=>{if($('sheet').classList.contains('open'))drawCal()});
+requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
