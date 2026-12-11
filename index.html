@@ -235,10 +235,13 @@ function parseSim(text){
  return{rows,hasGear:ig>=0&&rows.every(r=>r.gear>=1&&r.gear<=6)};
 }
 function parseGPS(text){
- const L=text.split(/\r?\n/);let hi=-1,la=-1,lo=-1;
- for(let i=0;i<Math.min(L.length,60);i++){const c=splitL(L[i]).map(x=>x.toLowerCase());const a=c.findIndex(x=>x==='latitude'||x==='lat'||x.startsWith('latitude')),b=c.findIndex(x=>x==='longitude'||x==='lon'||x==='lng'||x.startsWith('longitude'));if(a>=0&&b>=0){hi=i;la=a;lo=b;break}}
+ const L=text.split(/\r?\n/);let hi=-1,la=-1,lo=-1,sp=-1,lp=-1;
+ for(let i=0;i<Math.min(L.length,60);i++){const c=splitL(L[i]).map(x=>x.toLowerCase());const a=c.findIndex(x=>x==='latitude'||x==='lat'||x.startsWith('latitude')),b=c.findIndex(x=>x==='longitude'||x==='lon'||x==='lng'||x.startsWith('longitude'));if(a>=0&&b>=0){hi=i;la=a;lo=b;sp=c.indexOf('speed');lp=c.indexOf('lap_number');break}}
  if(hi<0)throw new Error('緯度・経度の列が見つかりません');
- const P=[];for(let i=hi+1;i<L.length;i++){const c=splitL(L[i]),a=Number(c[la]),b=Number(c[lo]);if(isFinite(a)&&isFinite(b)&&a!==0&&b!==0&&Math.abs(a)<=90)P.push({lat:a,lon:b})}
+ const P=[];for(let i=hi+1;i<L.length;i++){const c=splitL(L[i]),a=Number(c[la]),b=Number(c[lo]);
+  // コース上を走っている点だけ使う（ピット・パドック・停止中を除く）。RaceChronoの周回番号と速度の列があれば使う
+  if(lp>=0&&(c[lp]===''||c[lp]==null))continue;if(sp>=0&&c[sp]!==''&&Number(c[sp])<8)continue;
+  if(isFinite(a)&&isFinite(b)&&a!==0&&b!==0&&Math.abs(a)<=90)P.push({lat:a,lon:b})}
  if(P.length<50)throw new Error('位置データが少なすぎます（'+P.length+'点）');return P;
 }
 
@@ -259,11 +262,11 @@ function fitXf(gps){
    rms=Math.sqrt(use.reduce((s,r)=>s+r[4],0)/use.length);
    let px=0,py=0,qx=0,qy=0;for(const r of use){px+=r[0];py+=r[1];qx+=r[2];qy+=r[3]}const m=use.length;px/=m;py/=m;qx/=m;qy/=m;
    let nr=0,ni=0,den=0;for(const r of use){const ax=r[0]-px,ay=r[1]-py,bx=r[2]-qx,by=r[3]-qy;nr+=bx*ax+by*ay;ni+=by*ax-bx*ay;den+=ax*ax+ay*ay}
-   T.a=nr/den;T.b=ni/den;T.tx=qx-(T.a*px-T.b*py);T.ty=qy-(T.a*py+T.b*px)}
+   T.a=nr/den;T.b=ni/den;{const sc=Math.hypot(T.a,T.b),cl=Math.min(1.05,Math.max(0.95,sc));T.a*=cl/sc;T.b*=cl/sc}T.tx=qx-(T.a*px-T.b*py);T.ty=qy-(T.a*py+T.b*px)}
   return rms}
- const pc=mean(Pc.map(p=>[p.x,p.y])),pv=Pc.reduce((s,p)=>s+(p.x-pc[0])**2+(p.y-pc[1])**2,0)/Pc.length,sc0=Math.sqrt(qv/pv);
+ const pc=mean(Pc.map(p=>[p.x,p.y])),pv=Pc.reduce((s,p)=>s+(p.x-pc[0])**2+(p.y-pc[1])**2,0)/Pc.length,sc0=1;  // GPSもシミュもメートル単位なので拡大率は1付近（0.95〜1.05に制限）
  const cand=[];
- for(const mir of[false,true])for(let r=0;r<360;r+=15){const th=r*Math.PI/180,a=sc0*Math.cos(th),b=sc0*Math.sin(th),mx=mir?-pc[0]:pc[0];const T={mir,a,b,tx:qc[0]-(a*mx-b*pc[1]),ty:qc[1]-(a*pc[1]+b*mx)};cand.push({T,rms:run(Pc,T,8)})}
+ for(const mir of[false,true])for(let r=0;r<360;r+=10){const th=r*Math.PI/180,a=sc0*Math.cos(th),b=sc0*Math.sin(th),mx=mir?-pc[0]:pc[0];const T={mir,a,b,tx:qc[0]-(a*mx-b*pc[1]),ty:qc[1]-(a*pc[1]+b*mx)};cand.push({T,rms:run(Pc,T,8)})}
  cand.sort((a,b)=>a.rms-b.rms);let best=null;
  for(const c of cand.slice(0,3)){const r=run(P,c.T,30);if(!best||r<best.rms)best={T:c.T,rms:r}}
  return Object.assign({lat0,lon0,rms:best.rms,scale:Math.hypot(best.T.a,best.T.b)},best.T);
